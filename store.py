@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS orders (
  assigned_at REAL, picked_up_at REAL, delivered_at REAL
 );
 CREATE INDEX IF NOT EXISTS order_rider_state ON orders(rider_id,status);
+CREATE INDEX IF NOT EXISTS active_trips ON orders(rider_id) WHERE rider_id IS NOT NULL AND status IN ('READY','PICKED_UP');
 CREATE INDEX IF NOT EXISTS order_customer ON orders(customer_id,created);
 CREATE TABLE IF NOT EXISTS idempotency (
  customer_id TEXT NOT NULL,key TEXT NOT NULL,fingerprint TEXT NOT NULL,
@@ -54,6 +55,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_pending_offer ON offers(order_id) WHERE st
 CREATE UNIQUE INDEX IF NOT EXISTS one_accepted_offer ON offers(order_id) WHERE state='ACCEPTED';
 CREATE INDEX IF NOT EXISTS offer_rider_state ON offers(rider_id,state,expires);
 CREATE INDEX IF NOT EXISTS offer_order_history ON offers(order_id,created);
+CREATE INDEX IF NOT EXISTS open_reservations ON offers(expires,rider_id,order_id) WHERE state='PENDING';
 CREATE TABLE IF NOT EXISTS dispatch_jobs (
  order_id TEXT PRIMARY KEY REFERENCES orders(id), due REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
 );

@@ -198,3 +198,33 @@ def test_demo_creates_only_new_paid_order(env):
     assert c.get("/api/orders/"+demo["order_id"],headers=auth(demo)).json()["paid"]
     assert not c.get("/api/orders/"+other,headers=auth(b["customers"][0])).json()["paid"]
     assert c.get("/api/orders/"+other,headers=auth(demo)).status_code==403
+
+def test_restart_recovers_queue_and_replay_keys(tmp_path):
+    cfg=Settings(db_path=str(tmp_path/"restart.db"),jwt_secret="restart-test-"*4,
+                 webhook_secret="test-only",eval_enabled=True,dispatch_interval=.05)
+    with TestClient(create_app(cfg)) as c:
+        b=c.post("/api/eval/actors",json={"riders":1,"restaurants":1,"customers":1,
+            "near":{"lat":29.85,"lng":77.88},"rider_capacity":2}).json()
+        rider=b["riders"][0]
+        ping(c,rider,10,10)
+        oid=place(c,b,"restart-order").json()["id"]
+        ready(c,b,cfg,oid)
+        assert offers(c,rider)==[]
+    with TestClient(create_app(cfg)) as c:
+        assert place(c,b,"restart-order").json()["id"]==oid
+        ping(c,rider,29.85,77.88)
+        offer=wait_for(lambda:offers(c,rider),timeout=6)[0]
+        assert offer["order_id"]==oid
+        assert accept(c,rider,offer).status_code==200
+
+def test_simultaneous_payment_retries(env):
+    c,app,b,cfg=env
+    oid=place(c,b).json()["id"]
+    key=uuid4().hex
+    with ThreadPoolExecutor(8) as pool:
+        responses=list(pool.map(lambda _:pay(c,cfg,oid,event=key),range(12)))
+    assert all(r.status_code==200 for r in responses)
+    assert sum(bool(r.json().get("duplicate")) for r in responses)==11
+    with app.state.store.read() as db:
+        assert db.execute("SELECT count(*) FROM payments WHERE event_id=?",(key,)).fetchone()[0]==1
+    assert pay(c,cfg,oid,total=200,event=key).status_code==409

@@ -31,7 +31,7 @@ A real HTTP run against Uvicorn on the development computer created 300 orders w
 | Double assignment violations | 0 |
 | Capacity violations | 0 |
 
-See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All ten integration tests passed locally. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
+See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All twelve integration tests passed locally. The Docker build runs pytest in a separate stage before packaging the runtime. Coverage includes recovering a queued order after restart with the same database and handling twelve simultaneous retries of one payment event. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
 
 ## Quick start
 

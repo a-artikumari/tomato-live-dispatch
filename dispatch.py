@@ -2,7 +2,7 @@
 import logging
 import threading
 import time
-from .store import active_load, nearby, uid, event
+from .store import nearby, uid, event
 
 log=logging.getLogger("tomato.dispatch")
 
@@ -18,17 +18,24 @@ def matching_riders(db, order, settings, now, skipped):
         AND NOT EXISTS(SELECT 1 FROM offers f WHERE f.order_id=j.order_id
         AND f.state='PENDING' AND f.expires>?)""",
         (lat-.025,lat+.025,lng-.025,lng+.025,now)).fetchone()[0]
+    # Read all active legs once inside the reservation transaction.
+    routes = {}
+    for trip in db.execute("""
+        SELECT rider_id,pickup_lat,pickup_lng,dropoff_lat,dropoff_lng
+        FROM orders WHERE rider_id IS NOT NULL AND status IN ('READY','PICKED_UP')
+        UNION ALL
+        SELECT f.rider_id,o.pickup_lat,o.pickup_lng,o.dropoff_lat,o.dropoff_lng
+        FROM offers f JOIN orders o ON o.id=f.order_id
+        WHERE f.state='PENDING' AND f.expires>?""", (now,)):
+        routes.setdefault(trip["rider_id"], []).append(trip)
     idle = sum(1 for dist,r in candidates if dist<=3 and r["rider_id"] not in skipped
-               and not active_load(db,r["rider_id"],now))
+               and r["rider_id"] not in routes)
     surge = demand > max(1,idle)
     for dist,rider in candidates:
         rid = rider["rider_id"]
-        if rid in skipped or active_load(db,rid,now)>=rider["capacity"]:
+        trips = routes.get(rid, ())
+        if rid in skipped or len(trips)>=rider["capacity"]:
             continue
-        trips = db.execute("""SELECT * FROM orders WHERE
-          (rider_id=? AND status IN ('READY','PICKED_UP')) OR id IN
-          (SELECT order_id FROM offers WHERE rider_id=? AND state='PENDING' AND expires>?)""",
-          (rid,rid,now)).fetchall()
         # Conservative bound: distance between kitchens plus distance between destinations.
         # Keep the configured search radius fixed even during peaks.
         budget = 4.5 if surge else 2.5
