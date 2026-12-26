@@ -2,7 +2,7 @@
 
 **Queue-driven food-delivery dispatch with real-time rider tracking.** Backend-first FastAPI service for the Tomato round-2 problem.
 
-The API is exposed at `/docs` (Swagger UI), `/openapi.json`, and `/health`. The root page is an optional live tracking console that accepts a real customer JWT and order ID. There are no fabricated live orders.
+The API is exposed at `/docs` (Swagger UI), `/openapi.json`, and `/health`. The root page is an optional live tracking console that accepts a real customer JWT and order ID. Play sample delivery is a labelled, local simulation. Connect a real order for SSE.
 
 ## Verified local results
 
@@ -35,7 +35,7 @@ pip install -r requirements-dev.txt
 Copy `.env.example` to `.env`. Set a long randomly generated JWT_SECRET (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), the payment secret and ENABLE_EVAL_HOOKS=true for an isolated evaluation instance. Never commit .env. For the contest deployment, use the exact webhook secret specified in the private contest brief. For local testing, choose any matching random value.
 
 ```bash
-uvicorn tomato.main:app --host 0.0.0.0 --port 8000 --env-file .env
+python run_local.py
 ```
 
 Visit http://localhost:8000/docs and http://localhost:8000. The process starts a durable background worker on startup; it is **not** a request task or a serverless function. SQLite WAL/RTree ships with standard Python. One persistent service and one shared database file suffice for the evaluation workload.
@@ -107,7 +107,7 @@ POST /api/payments/webhook with body exactly like:
 
 Header format: `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`. Sign the exact UTF-8 bytes that are sent. Timestamp must be within ±300 s. Signature uses constant-time comparison; amount must equal order total. The event ID and raw body hash are recorded transactionally. Exact duplicate delivery is acknowledged with duplicate=true and **no side effect**; altered duplicate ID, forged/stale or wrong amount fails. Payment secret is environment-only.
 
-See `scripts/pay_order.py` for the mock provider command.
+See `pay_order.py` for the mock provider command.
 
 ### Legal state transitions
 
@@ -155,9 +155,9 @@ Ops delay classes: PAYMENT_PENDING, RESTAURANT_ACCEPTANCE_PENDING, FOOD_PREPARAT
 python -m pytest -q
 # While local server is running with ENABLE_EVAL_HOOKS=true and a known test secret:
 # Set PAYMENT_WEBHOOK_SECRET in shell to exactly match the server.
-python scripts/simulate.py --orders 200 --riders 100 --url http://127.0.0.1:8000
-python scripts/simulate.py --orders 300 --riders 100 --deadline 120 --report simulation-result.json
-python scripts/check_stream.py --url http://127.0.0.1:8000
+python simulate.py --orders 200 --riders 100 --url http://127.0.0.1:8000
+python simulate.py --orders 300 --riders 100 --deadline 120 --report simulation-result.json
+python check_stream.py --url http://127.0.0.1:8000
 ```
 
 Run simulations on an isolated fresh database; prior online riders can legitimately take offers and test agents will not poll them. The simulator uses moving location pings, signed payment webhooks, parallel create/accept operations, status transitions, and capacity checks. It is not a real-world route/traffic model. Integration tests include parallel workers, idempotency race, timestamped payment verification, access control, expiry/late accept, offline exclusion, concurrency and capacity release.
