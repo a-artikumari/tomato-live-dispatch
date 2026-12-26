@@ -8,3 +8,4 @@
 
 - AI-assisted upgrade added surge matching, multi-stop route exposure, actor limits, authenticated demo, dispatch-history tools and boundary tests.
 Codex assisted with active-trip query optimization, partial indexes, Docker build checks and restart and webhook concurrency tests.
+Codex assisted with encrypted PostgreSQL checkpoint recovery and its integration test.

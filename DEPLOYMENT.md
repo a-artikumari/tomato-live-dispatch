@@ -52,3 +52,17 @@ Locally verified 300 orders/100 riders in 26.28s with zero observed conflicts; n
 
 Update this copy with actual hosted results if measured. Do not claim a live deployment until verified.
 
+
+## Optional PostgreSQL checkpoint store on ephemeral hosts
+Use a fresh local DB path per boot. Set SUPABASE_BACKUP_DSN in server secrets to the TLS session pooler URI for a dedicated login. Set JWT_SECRET before the first run. Never rotate it without re-encrypting the checkpoint. The application refuses to overwrite existing local state or start with inaccessible configured storage. Keep this variable unset for local SQLite and automated tests.
+
+Provision with a database administrator, setting the login password separately through a secure channel.
+```sql
+create schema dispatch_private;
+create table dispatch_private.checkpoints(slot int primary key check(slot=1), revision bigint not null, payload bytea not null, saved_at timestamptz default now());
+alter table dispatch_private.checkpoints enable row level security;
+create role tomato_backup login connection limit 3;
+grant usage on schema dispatch_private to tomato_backup;
+grant select,insert,update on dispatch_private.checkpoints to tomato_backup;
+create policy backup_only on dispatch_private.checkpoints for all to tomato_backup using(slot=1) with check(slot=1);
+```

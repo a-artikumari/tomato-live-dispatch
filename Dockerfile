@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home tomato && mkdir -p /app/data && chown -R tomato:tomato /app
-COPY --chown=tomato:tomato __init__.py main.py config.py schemas.py store.py dispatch.py security.py domain.py support.py index.html ./tomato/
+COPY --chown=tomato:tomato __init__.py main.py config.py schemas.py store.py recovery.py dispatch.py security.py domain.py support.py index.html ./tomato/
 FROM runtime AS verify
 WORKDIR /check
 COPY requirements*.txt ./

@@ -9,6 +9,7 @@ from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from starlette.exceptions import HTTPException
 from pydantic import ValidationError
 from .config import Settings
+from .recovery import Recovery
 from .store import Store,uid,event,enqueue,active_load,put_location
 from .schemas import ActorBatch,Coordinates,OrderCreate,StatusChange,PaymentEvent,Ask,Login
 from .security import token_for,verify_token,role,self_rider,password_hash,password_matches
@@ -26,8 +27,10 @@ def canonical(v): return json.dumps(v,sort_keys=True,separators=(",",":"),ensure
 def create_app(settings=None):
     cfg=settings or Settings()
     store=Store(cfg.db_path)
+    recovery=Recovery(store,cfg.jwt_secret)
     @asynccontextmanager
     async def lifespan(app):
+        recovery.start()
         store.initialize()
         if cfg.demo_password:
             ph=password_hash(cfg.demo_password)
@@ -36,7 +39,9 @@ def create_app(settings=None):
                     db.execute("INSERT OR IGNORE INTO actors(id,role,capacity,lat,lng,password_hash) VALUES(?,?,?,?,?,?)",("demo-"+r,r,2 if r=="rider" else 0,29.8543,77.888,ph))
         worker=DispatchWorker(store,cfg); worker.start()
         try: yield
-        finally: worker.stop()
+        finally:
+            worker.stop()
+            recovery.close()
     app=FastAPI(title="Tomato Live",version="1.0.0",description="Authenticated delivery lifecycle, durable dispatch queue, signed payments, location and SSE tracking.",lifespan=lifespan)
     app.state.store,app.state.settings=store,cfg
     @app.exception_handler(ApiError)
@@ -96,7 +101,8 @@ def create_app(settings=None):
     @app.get("/health")
     def health():
         with store.read() as db: db.execute("SELECT 1").fetchone()
-        return {"status":"ok","service":"tomato-live","dispatch":"durable-queue","eval_enabled":cfg.eval_enabled}
+        return {"status":"ok","service":"tomato-live","dispatch":"durable-queue","eval_enabled":cfg.eval_enabled,
+                "recovery":recovery.state,"restored":recovery.restored,"checkpoint_at":recovery.saved}
 
     @app.post("/api/auth/login")
     def login(body:Login):

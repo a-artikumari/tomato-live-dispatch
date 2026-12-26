@@ -228,3 +228,22 @@ def test_simultaneous_payment_retries(env):
     with app.state.store.read() as db:
         assert db.execute("SELECT count(*) FROM payments WHERE event_id=?",(key,)).fetchone()[0]==1
     assert pay(c,cfg,oid,total=200,event=key).status_code==409
+
+def test_encrypted_recovery_restores_spatial_index_and_orders(tmp_path,env):
+    from tomato.store import Store
+    from tomato.recovery import Recovery
+    from cryptography.fernet import InvalidToken
+    c,app,b,cfg=env
+    oid=place(c,b).json()["id"]
+    blob=Recovery(app.state.store,cfg.jwt_secret).encode()
+    assert oid.encode() not in blob
+    fresh=Store(str(tmp_path/"fresh.db"))
+    with pytest.raises(InvalidToken):
+        Recovery(fresh,"wrong").restore(blob)
+    backup=Recovery(fresh,cfg.jwt_secret)
+    backup.restore(blob)
+    with fresh.read() as db:
+        assert db.execute("SELECT count(*) FROM geo_index").fetchone()[0]==3
+        assert db.execute("SELECT status FROM orders WHERE id=?",(oid,)).fetchone()[0]=="PLACED"
+    with pytest.raises(RuntimeError):
+        backup.restore(blob)

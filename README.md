@@ -31,7 +31,7 @@ A real HTTP run against Uvicorn on the development computer created 300 orders w
 | Double assignment violations | 0 |
 | Capacity violations | 0 |
 
-See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All twelve integration tests passed locally. The Docker build runs pytest in a separate stage before packaging the runtime. Coverage includes recovering a queued order after restart with the same database and handling twelve simultaneous retries of one payment event. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
+See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All thirteen integration tests passed locally. The Docker build runs pytest in a separate stage before packaging the runtime. Coverage includes recovering a queued order after restart with the same database and handling twelve simultaneous retries of one payment event. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
 
 ## Quick start
 
@@ -195,3 +195,9 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Publi
 
 See [AI_USAGE.md](AI_USAGE.md). Review and understand the code before making any authorship declaration. A contest ranking is not guaranteed.
 
+
+## Supabase recovery
+
+The live service uses a single SQLite WAL writer and RTree. With SUPABASE_BACKUP_DSN set, a background thread checks for changes every 15 seconds, compresses a consistent SQLite backup, encrypts it with Fernet and saves it in private PostgreSQL storage. Check /health for recovery, restored and checkpoint_at. A new instance validates and restores the snapshot before starting dispatch. A generation counter prevents stale instances overwriting a newer snapshot. Tests include wrong-key rejection and recovery of orders and the spatial index.
+
+This design supports one ephemeral instance. A crash or overlapping rollout can lose recent writes. Snapshot costs grow with database size. For production use transactional PostgreSQL and PostGIS, separate key management and point-in-time backups. Keep JWT_SECRET stable across deploys because it derives the encryption key. See DEPLOYMENT.md.
