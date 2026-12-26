@@ -1,0 +1,14 @@
+{
+  "orders_requested": 300,
+  "orders_created": 300,
+  "riders": 100,
+  "assigned": 300,
+  "delivered": 300,
+  "elapsed_seconds": 23.27,
+  "mean_assignment_seconds": 1.757,
+  "p95_assignment_seconds": 3.903,
+  "max_observed_rider_load": 2,
+  "duplicate_assignment_violations": 0,
+  "capacity_violations": 0,
+  "errors": []
+}
