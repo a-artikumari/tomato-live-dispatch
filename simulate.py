@@ -92,7 +92,7 @@ async def simulate(args):
         print(json.dumps(report,indent=2))
         if args.report:
             with open(args.report,"w",encoding="utf-8") as f: json.dump(report,f,indent=2)
-        assert len(completed)==args.orders and not errors,"Simulation did not complete"
+        assert time.monotonic()<=deadline and len(completed)==args.orders and not errors,"Simulation did not complete"
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--url",default="http://127.0.0.1:8000")

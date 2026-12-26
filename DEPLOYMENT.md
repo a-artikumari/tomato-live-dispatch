@@ -39,8 +39,8 @@ Leave DEMO_PASSWORD unset in a public deployment. The evaluation actors hook pro
 
 Open in an incognito browser: /health, /docs and root tracking console. Test the complete flow with the live URL using a fresh isolated test database and matching payment secret:
 ```bash
-python scripts/simulate.py --url https://YOUR-HOST --orders 200 --riders 100
-python scripts/check_stream.py --url https://YOUR-HOST
+python simulate.py --url https://YOUR-HOST --orders 200 --riders 100
+python check_stream.py --url https://YOUR-HOST
 ```
 If testing public deployment, avoid concurrent unrelated actors. Keep it running until 31 January per the contest form. A local URL is not a submission URL.
 
@@ -48,7 +48,7 @@ If testing public deployment, avoid concurrent unrelated actors. Keep it running
 
 Tomato Live is an API-first order dispatch and tracking backend with JWT roles, signed payment verification and live SSE ETA updates.
 A durable queue, RTree geospatial lookup and atomic capacity reservations prevent duplicate assignment, including parallel accept requests.
-Locally verified 300 orders/100 riders in 23.27s with zero observed conflicts; next: PostGIS/Redis, event replay and traffic-aware routing.
+Locally verified 300 orders/100 riders in 26.28s with zero observed conflicts; next: PostGIS/Redis, event replay and traffic-aware routing.
 
 Update this copy with actual hosted results if measured. Do not claim a live deployment until verified.
 

@@ -59,11 +59,17 @@ def create_app(settings=None):
     async def rate_limit(request,call_next):
         if cfg.rate_limit and request.url.path.startswith("/api/"):
             t=request.headers.get("authorization","")
-            anonymous=request.url.path in ("/api/eval/actors","/api/payments/webhook","/api/auth/login")
+            anonymous=request.url.path in ("/api/demo","/api/eval/actors","/api/payments/webhook","/api/auth/login")
             key=hashlib.sha256(t.encode()).hexdigest() if t and not anonymous else (request.client.host if request.client else "unknown")
             is_ping=request.url.path.endswith("/location")
-            bucket=(key,is_ping)
-            maximum,rate=(60,2) if is_ping else (1500,50)
+            path=request.url.path
+            if anonymous or not t: key=request.client.host if request.client else "unknown"
+            else:
+                try: key=verify_token(t.split(" ",1)[-1],cfg)["sub"]
+                except ApiError: key=request.client.host if request.client else "unknown"
+            scope="ping" if is_ping else path if path in ("/api/auth/login","/api/support/ask","/api/eval/actors","/api/demo") else "general"
+            bucket=(key,scope)
+            maximum,rate={"ping":(20,2),"/api/demo":(3,.05),"/api/auth/login":(8,.25),"/api/support/ask":(15,1),"/api/eval/actors":(60,2)}.get(scope,(1500,50))
             now=time.monotonic()
             with lock:
                 if len(limits)>10000:
@@ -74,7 +80,7 @@ def create_app(settings=None):
                 available=min(maximum,available+(now-last)*rate)
                 if available<1:
                     response=err(429,"RATE_LIMITED","Too many requests; retry shortly")
-                    response.headers["Retry-After"]="1"; return response
+                    response.headers["Retry-After"]=str(max(1,int(1/rate))); return response
                 limits[bucket]=(available-1,now)
         return await call_next(request)
 
@@ -180,12 +186,23 @@ def create_app(settings=None):
             now=time.time(); put_location(db,rider_id,body.lat,body.lng,now)
         return {"id":rider_id,"lat":body.lat,"lng":body.lng,"online":True,"timestamp":now}
 
+    @app.get("/api/riders/{rider_id}/route")
+    def route(rider_id:str,identity=Depends(actor)):
+        from .domain import route_plan
+        self_rider(identity,rider_id)
+        with store.read() as db:
+            db.execute("BEGIN")
+            row=db.execute("SELECT * FROM locations WHERE rider_id=? AND seen>?",(rider_id,time.time()-cfg.offline_after)).fetchone()
+            if not row: fail(409,"RIDER_OFFLINE","Send a location ping first")
+            stops=route_plan(db,row,row["lat"],row["lng"])
+            return {"stops":stops,"orders":len({s["order_id"] for s in stops})}
+
     @app.get("/api/riders/{rider_id}/offers")
     def rider_offers(rider_id:str,identity=Depends(actor)):
         self_rider(identity,rider_id)
         with store.read() as db:
             now=time.time()
-            rows=db.execute("""SELECT o.id AS offer_id,o.order_id,o.expires AS expires_at FROM offers o JOIN locations l ON l.rider_id=o.rider_id WHERE o.rider_id=? AND o.state='PENDING' AND o.expires>? AND l.seen>=? ORDER BY o.created""",(rider_id,now,now-cfg.offline_after))
+            rows=db.execute("""SELECT o.id AS offer_id,o.order_id,o.expires AS expires_at FROM offers o JOIN locations l ON l.rider_id=o.rider_id WHERE o.rider_id=? AND o.state='PENDING' AND o.expires>? AND l.seen>? ORDER BY o.created""",(rider_id,now,now-cfg.offline_after))
             return {"offers":[dict(row) for row in rows]}
 
     @app.post("/api/riders/{rider_id}/offers/{offer_id}/accept")
@@ -201,7 +218,7 @@ def create_app(settings=None):
             if offer["state"]!="PENDING" or offer["expires"]<=now: fail(409,"OFFER_EXPIRED","Offer no longer available")
             if o["status"]!="READY" or o["rider_id"]: fail(409,"ORDER_UNAVAILABLE","Order cannot be assigned")
             loc=db.execute("SELECT l.seen,a.capacity FROM locations l JOIN actors a ON a.id=l.rider_id WHERE rider_id=?",(rider_id,)).fetchone()
-            if not loc or loc["seen"]<now-cfg.offline_after: fail(409,"RIDER_OFFLINE","Send location ping first")
+            if not loc or loc["seen"]<=now-cfg.offline_after: fail(409,"RIDER_OFFLINE","Send location ping first")
             if active_load(db,rider_id,now)>loc["capacity"]: fail(409,"CAPACITY_EXCEEDED","Rider capacity reached")
             changed=db.execute("UPDATE orders SET rider_id=?,assigned_at=?,updated=? WHERE id=? AND status='READY' AND rider_id IS NULL",(rider_id,now,now,o["id"])).rowcount
             if changed!=1: fail(409,"ORDER_UNAVAILABLE","Order already assigned")
@@ -275,12 +292,70 @@ def create_app(settings=None):
         role(identity,"customer","restaurant","admin")
         return answer_support(store,cfg,identity,body)
 
+    # Demo clients never supply a payment target or amount. Only a new synthetic
+    # order can be paid, and the signing secret never leaves the server.
+    demos=set()
+    @app.post("/api/demo")
+    async def start_demo():
+        import httpx
+        if not cfg.eval_enabled or not cfg.webhook_secret:
+            fail(404,"DEMO_DISABLED","Demo unavailable")
+        if len(demos)>=6: fail(429,"DEMO_BUSY","Please retry in a minute")
+        near={"lat":random.uniform(-48,-25),"lng":random.uniform(-145,-110)}
+        dest={"lat":near["lat"]+.009,"lng":near["lng"]+.014}
+        def client():
+            return httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://demo",trust_env=False)
+        def auth(a): return {"Authorization":"Bearer "+a["token"]}
+        async with client() as http:
+            async def post(path,**kw):
+                response=await http.post("/api/"+path,**kw)
+                response.raise_for_status()
+                return response.json()
+            batch=await post("eval/actors",json=dict(riders=1,restaurants=1,customers=1,near=near))
+            c,k,r=[batch[key][0] for key in ("customers","restaurants","riders")]
+            order=await post("orders",headers={**auth(c),"Idempotency-Key":uid()},
+                json=dict(restaurant_id=k["id"],total=150,pickup=near,dropoff=dest))
+            oid=order["id"]
+            raw=canonical(dict(id=uid(),type="payment.succeeded",data=dict(order_id=oid,amount=150))).encode()
+            ts=str(int(time.time()))
+            signature=hmac.new(cfg.webhook_secret.encode(),ts.encode()+b"."+raw,hashlib.sha256).hexdigest()
+            await post("payments/webhook",content=raw,headers={"X-Signature":f"t={ts},v1={signature}"})
+        async def drive():
+            async with client() as http:
+                async def update(path,a,body):
+                    response=await http.post("/api/"+path,headers=auth(a),json=body)
+                    response.raise_for_status()
+                status=f"orders/{oid}/status"
+                rider="riders/"+r["id"]
+                for state in ("ACCEPTED","READY"):
+                    await asyncio.sleep(4)
+                    await update(status,k,{"status":state})
+                for _ in range(24):
+                    await asyncio.sleep(.5)
+                    offers=(await http.get("/api/"+rider+"/offers",headers=auth(r))).json()["offers"]
+                    if offers: break
+                if not offers: raise RuntimeError("Demo offer unavailable")
+                await update(rider+"/offers/"+offers[0]["offer_id"]+"/accept",r,{})
+                await asyncio.sleep(4)
+                await update(status,r,{"status":"PICKED_UP"})
+                for step in range(7):
+                    await update(rider+"/location",r,{key:near[key]+(dest[key]-near[key])*step/6 for key in near})
+                    await asyncio.sleep(4)
+                await update(status,r,{"status":"DELIVERED"})
+        def finish(task):
+            demos.discard(task)
+            if not task.cancelled() and task.exception(): log.warning("Demo interrupted")
+        task=asyncio.create_task(drive())
+        demos.add(task)
+        task.add_done_callback(finish)
+        return JSONResponse({"order_id":oid,"token":c["token"]},headers={"Cache-Control":"no-store"})
+
     @app.get("/api/admin/metrics")
     def metrics(identity=Depends(actor)):
         role(identity,"admin")
         with store.read() as db:
             status={r["status"]:r["n"] for r in db.execute("SELECT status,count(*) n FROM orders GROUP BY status")}
-            online=db.execute("SELECT count(*) FROM locations WHERE seen>=?",(time.time()-cfg.offline_after,)).fetchone()[0]
+            online=db.execute("SELECT count(*) FROM locations WHERE seen>?",(time.time()-cfg.offline_after,)).fetchone()[0]
             pending=db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0]
             latency=db.execute("SELECT avg(assigned_at-ready_at) FROM orders WHERE assigned_at IS NOT NULL").fetchone()[0]
             return {"orders_by_status":status,"online_riders":online,"queued_orders":pending,"mean_assignment_seconds":latency}

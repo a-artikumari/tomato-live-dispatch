@@ -2,7 +2,20 @@
 
 **Queue-driven food-delivery dispatch with real-time rider tracking.** Backend-first FastAPI service for the Tomato round-2 problem.
 
-The API is exposed at `/docs` (Swagger UI), `/openapi.json`, and `/health`. The root page is an optional live tracking console that accepts a real customer JWT and order ID. Play sample delivery is a labelled, local simulation. Connect a real order for SSE.
+The API is exposed at `/docs` (Swagger UI), `/openapi.json`, and `/health`. The root page is an optional live tracking console that accepts a real customer JWT and order ID. **Run live demo** creates a new paid test order and drives a simulated rider via the real API. The dashboard subscribes to its SSE feed. Try asking about the order during the 40-second trip.
+
+## Reviewer quick start
+
+1. Open the [deployed dashboard](https://tomato-live-dispatch-2n2q.onrender.com/) and click **Run live demo**. This requires no shared login. Synthetic coordinates keep sample deliveries away from real city orders.
+2. During the trip, ask "Where is my order?" or "Why is it late?". The support response uses authenticated status, delay and expired-offer history. The optional model selects tools. Facts come from the database.
+3. For the API path use [Swagger](https://tomato-live-dispatch-2n2q.onrender.com/docs) and the evaluator hook below. The demo can sign only its own new synthetic order. Test with synthetic data only.
+
+### Bonus verification
+
+- **Batching**: GET /api/riders/{id}/route with the rider JWT returns outstanding stops and cumulative ETAs. A pickup must precede its own delivery. A shared trip is eligible only when the sum of pickup separation and destination separation fits the current budget.
+- **Surge**: pending demand in a 0.05-degree box exceeding both one and the number of free riders within 3 km changes the budget from 2.5 to 4.5 km. The hard pickup radius, expiry and capacity still apply. The audit event dispatch_policy records the decision. These are tunable design choices, not official limits.
+- **Rate limits**: per-process token buckets use the authenticated subject or IP. Location allows a burst of 20 and refills at 2/s. Support allows 15 and refills at 1/s. Demo allows 3 and refills every 20 seconds. Excess traffic returns 429 and Retry-After.
+- Run city-load tests using a fresh local database. The dedicated surge test creates deterministic scarcity. The 300-order run observed 45 normal batch offers and no surge offers.
 
 ## Verified local results
 
@@ -11,14 +24,14 @@ A real HTTP run against Uvicorn on the development computer created 300 orders w
 | Measure | Observed |
 |---|---:|
 | Orders assigned / delivered | 300 / 300 |
-| Elapsed | 23.27 s |
-| Mean READY → assignment | 1.757 s |
-| p95 READY → assignment | 3.903 s |
+| Elapsed | 26.28 s |
+| Mean READY → assignment | 0.906 s |
+| p95 READY → assignment | 2.251 s |
 | Maximum observed rider load | 2 |
 | Double assignment violations | 0 |
 | Capacity violations | 0 |
 
-See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All five integration tests passed locally. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
+See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All ten integration tests passed locally. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
 
 ## Quick start
 
@@ -172,7 +185,7 @@ Run simulations on an isolated fresh database; prior online riders can legitimat
 - M6 HMAC payment, staleness, amount validation, idempotency — implemented and tested.
 - M7 grounded tool calls and delay classifier — deterministic path tested; optional LLM provider requires key.
 - G1 integration tests; G2 real HTTP simulator — implemented and verified.
-- Bonus: token-bucket rate limiting; concurrent order batching with a shared-route ETA. Surge pricing/traffic optimization is not implemented.
+- Bonus: token-bucket rate limiting; concurrent order batching with a shared-route ETA. Surge-aware matching expands the compatibility budget under queue pressure.
 
 ## Deployment and submission
 

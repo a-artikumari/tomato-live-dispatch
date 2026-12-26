@@ -5,3 +5,5 @@
 - A local deterministic tool dispatcher works without an external LLM. Optional OpenAI model integration was written but not tested against a live provider key.
 - The contestant should review, run, modify as needed, and be able to explain all code and trade-offs. Follow contest rules regarding outside assistance and authorship. Do not declare that you personally wrote everything if AI assistance makes that statement inaccurate.
 
+
+- AI-assisted upgrade added surge matching, multi-stop route exposure, actor limits, authenticated demo, dispatch-history tools and boundary tests.

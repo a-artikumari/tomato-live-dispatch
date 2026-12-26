@@ -6,6 +6,38 @@ from .store import active_load, nearby, uid, event
 
 log=logging.getLogger("tomato.dispatch")
 
+from .store import distance_km
+
+def matching_riders(db, order, settings, now, skipped):
+    """Rank within the hard radius. Only compatible trips can share a route."""
+    lat, lng = order["pickup_lat"], order["pickup_lng"]
+    candidates = nearby(db, lat, lng, settings.dispatch_radius_km, now, settings.offline_after)
+    # Count queued, unreserved orders near this kitchen, including the current one.
+    demand = db.execute("""SELECT count(*) FROM dispatch_jobs j JOIN orders o ON j.order_id=o.id
+        WHERE o.pickup_lat BETWEEN ? AND ? AND o.pickup_lng BETWEEN ? AND ?
+        AND NOT EXISTS(SELECT 1 FROM offers f WHERE f.order_id=j.order_id
+        AND f.state='PENDING' AND f.expires>?)""",
+        (lat-.025,lat+.025,lng-.025,lng+.025,now)).fetchone()[0]
+    idle = sum(1 for dist,r in candidates if dist<=3 and r["rider_id"] not in skipped
+               and not active_load(db,r["rider_id"],now))
+    surge = demand > max(1,idle)
+    for dist,rider in candidates:
+        rid = rider["rider_id"]
+        if rid in skipped or active_load(db,rid,now)>=rider["capacity"]:
+            continue
+        trips = db.execute("""SELECT * FROM orders WHERE
+          (rider_id=? AND status IN ('READY','PICKED_UP')) OR id IN
+          (SELECT order_id FROM offers WHERE rider_id=? AND state='PENDING' AND expires>?)""",
+          (rid,rid,now)).fetchall()
+        # Conservative bound: distance between kitchens plus distance between destinations.
+        # Keep the configured search radius fixed even during peaks.
+        budget = 4.5 if surge else 2.5
+        if any(distance_km(lat,lng,t["pickup_lat"],t["pickup_lng"])+
+               distance_km(order["dropoff_lat"],order["dropoff_lng"],t["dropoff_lat"],t["dropoff_lng"])>budget
+               for t in trips):
+            continue
+        yield rid, rider["seen"], ("surge" if surge else "normal"), bool(trips)
+
 def process_one(store,settings):
     with store.write() as db:
         # Compute time only after acquiring write lock, so expired offers cannot win.
@@ -19,20 +51,19 @@ def process_one(store,settings):
         pending=db.execute("SELECT * FROM offers WHERE order_id=? AND state='PENDING'",(oid,)).fetchone()
         if pending:
             loc=db.execute("SELECT seen FROM locations WHERE rider_id=?",(pending["rider_id"],)).fetchone()
-            if pending["expires"]>now and loc and loc["seen"]>=now-settings.offline_after:
+            if pending["expires"]>now and loc and loc["seen"]>now-settings.offline_after:
                 db.execute("UPDATE dispatch_jobs SET due=? WHERE order_id=?",(min(pending["expires"],loc["seen"]+settings.offline_after),oid))
                 return True
             db.execute("UPDATE offers SET state='EXPIRED' WHERE id=?",(pending["id"],))
             event(db,oid,"offer_expired",pending["id"],now)
         # Recent expired offers are not retried until cooldown, giving the next nearest a chance.
         skipped={r[0] for r in db.execute("SELECT rider_id FROM offers WHERE order_id=? AND state IN ('EXPIRED','CANCELLED') AND created>?",(oid,now-settings.retry_cooldown))}
-        for dist,rider in nearby(db,order["pickup_lat"],order["pickup_lng"],settings.dispatch_radius_km,now,settings.offline_after):
-            rid=rider["rider_id"]
-            if rid in skipped or active_load(db,rid,now)>=rider["capacity"]: continue
+        for rid, seen, mode, shared in matching_riders(db,order,settings,now,skipped):
+            event(db,oid,"dispatch_policy",mode+(":batch" if shared else ":single"),now)
             offer_id=uid()
             expires=now+settings.offer_ttl
             db.execute("INSERT INTO offers VALUES(?,?,?,'PENDING',?,?)",(offer_id,oid,rid,now,expires))
-            db.execute("UPDATE dispatch_jobs SET due=?,attempts=attempts+1 WHERE order_id=?",(min(expires,rider["seen"]+settings.offline_after),oid))
+            db.execute("UPDATE dispatch_jobs SET due=?,attempts=attempts+1 WHERE order_id=?",(min(expires,seen+settings.offline_after),oid))
             event(db,oid,"offer_created",offer_id,now)
             return True
         db.execute("UPDATE dispatch_jobs SET due=?,attempts=attempts+1 WHERE order_id=?",(now+settings.retry_delay,oid))

@@ -13,23 +13,38 @@ def answer_support(store,cfg,a,payload):
             if not found: fail(404,"ORDER_NOT_FOUND","Customer has no order")
             oid=found["id"]
         o=get_order(db,oid); authorize_order(o,a)
-        facts=projection(db,o,cfg)
-    reason=classify_delay(facts)
-    calls=[]
-    def call_tool(name):
-        if name in NAMES and not any(c["name"]==name for c in calls):
-            calls.append({"name":name,"result":facts if name==NAMES[0] else {"delay_reason":reason}})
+    selected=[]
     mode="deterministic_tools"
     if cfg.openai_key:
         try:
             from openai import OpenAI
             res=OpenAI(api_key=cfg.openai_key,timeout=5,max_retries=0).chat.completions.create(model=cfg.openai_model,messages=[{"role":"system","content":"Select order tools. Never author facts; tools are bound to authorized orders."},{"role":"user","content":payload.question}],tools=DEFS,tool_choice="required")
-            for t in res.choices[0].message.tool_calls or []: call_tool(t.function.name)
+            for t in res.choices[0].message.tool_calls or []: selected.append(t.function.name)
             mode="llm_tool_selection"
         except Exception: log.warning("LLM unavailable; local tool selection")
-    for n in NAMES: call_tool(n)
-    msg={"NONE":"The order is no longer in progress.","PAYMENT_PENDING":"Payment is not confirmed.","RESTAURANT_ACCEPTANCE_PENDING":"The restaurant has not accepted yet.","FOOD_PREPARATION":"The restaurant is preparing your food.","AWAITING_RIDER":"Your food is ready; dispatch is finding a rider.","RIDER_OFFLINE":"The assigned rider has not sent a recent location ping.","AWAITING_PICKUP":"The rider is assigned and heading to pickup.","IN_TRANSIT":"The rider has picked up your food and is on the way.","DELIVERY_TAKING_LONGER":"Delivery has been in progress longer than 45 minutes."}[reason]
+    # Bind all tools to a single authorized order. No network I/O inside the snapshot.
+    with store.read() as db:
+        db.execute("BEGIN")
+        def get_order_status():
+            current=get_order(db,oid)
+            authorize_order(current,a)
+            return projection(db,current,cfg)
+        def classify_order_delay():
+            return {"delay_reason":classify_delay(facts)}
+        def get_dispatch_history():
+            count=db.execute("SELECT count(*) FROM offers WHERE order_id=? AND state='EXPIRED'",(oid,)).fetchone()[0]
+            return {"expired_offers":count}
+        facts=get_order_status()
+        calls=[{"name":NAMES[0],"result":facts}]
+        tools={NAMES[1]:classify_order_delay,"get_dispatch_history":get_dispatch_history}
+        for name in dict.fromkeys(selected+list(tools)):
+            if name in tools: calls.append({"name":name,"result":tools[name]()})
+        results={c["name"]:c["result"] for c in calls}
+        reason=results[NAMES[1]]["delay_reason"]
+        expired=results["get_dispatch_history"]["expired_offers"]
+    msg={"NONE":"The order is no longer in progress.","PAYMENT_PENDING":"Payment is not confirmed.","RESTAURANT_ACCEPTANCE_PENDING":"The restaurant has not accepted yet.","FOOD_PREPARATION":"The restaurant accepted your order and has not marked it ready.","AWAITING_RIDER":"Your food is ready; dispatch is finding a rider.","RIDER_OFFLINE":"The assigned rider has not sent a recent location ping.","AWAITING_PICKUP":"A rider has been assigned. Pickup is pending.","IN_TRANSIT":"The rider has picked up your food and is on the way.","DELIVERY_TAKING_LONGER":"Delivery has been in progress longer than 45 minutes."}[reason]
     answer=f"Order {oid} is {facts['status']}. {msg}"
+    if expired and reason=="AWAITING_RIDER": answer+=f" Expired rider offers: {expired}."
     if facts["eta_minutes"] is not None and facts["status"]!="DELIVERED": answer+=f" Estimated arrival: about {facts['eta_minutes']} minutes."
     elif facts["status"] not in ("DELIVERED","CANCELLED"): answer+=" A reliable ETA is not available yet."
     return {"answer":answer,"order_id":oid,"status":facts["status"],"delay_reason":reason,"eta_seconds":facts["eta_seconds"],"tool_calls":calls,"mode":mode,"grounded":True}

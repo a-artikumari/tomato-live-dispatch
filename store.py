@@ -137,7 +137,7 @@ def nearby(db,lat,lng,radius,now,offline_after):
         rows=db.execute("""SELECT l.*,a.capacity FROM geo_index g
           JOIN locations l ON l.rid=g.rid JOIN actors a ON a.id=l.rider_id
           WHERE g.max_lat>=? AND g.min_lat<=? AND g.max_lng>=? AND g.min_lng<=?
-          AND l.seen>=? AND a.role='rider'""",(lat-dy,lat+dy,lo,hi,now-offline_after))
+          AND l.seen>? AND a.role='rider'""",(lat-dy,lat+dy,lo,hi,now-offline_after))
         for row in rows:
             dist=distance_km(lat,lng,row["lat"],row["lng"])
             if dist<=radius: result.append((dist,row))

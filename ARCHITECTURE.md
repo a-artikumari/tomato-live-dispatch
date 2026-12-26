@@ -80,3 +80,7 @@ Requests are short: no model or external network calls while holding a write loc
 - **Payment replay?** HMAC covers exact raw bytes/timestamp. Event ID key allows safe duplicate acknowledgments with no repeated transition; different body using same event ID rejected.
 - **Grounded AI?** User/role ownership checked before tools; status and ETA from a consistent snapshot. The model cannot author status. Delay codes correspond to explicit rules.
 
+
+## Surge and routes
+
+The worker compares unreserved local jobs with nearby idle supply. Under pressure it permits a wider separation between compatible orders, subject to unchanged rider capacity and pickup radius. Dispatch decisions are recorded in order_events. Only the owning rider or an administrator may retrieve the combined route. The live demo uses synthetic actors and real HTTP handlers in-process. Its driver is ephemeral. See README for exact budgets.
