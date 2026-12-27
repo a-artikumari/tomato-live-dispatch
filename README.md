@@ -1,5 +1,10 @@
 # Tomato Live
 
+[Live demo](https://tomato-live-dispatch-2n2q.onrender.com/) · [API reference](https://tomato-live-dispatch-2n2q.onrender.com/docs) · [Health](https://tomato-live-dispatch-2n2q.onrender.com/health) · [Metrics](https://tomato-live-dispatch-2n2q.onrender.com/metrics)
+
+Allow the free instance time to wake up. Click **Run live demo** and watch the order advance from payment through delivery. Try a Hindi or English support prompt after assignment. The dashboard reports real service activity including demos. The rider diagram uses relative coordinates.
+
+
 **Queue-driven food-delivery dispatch with real-time rider tracking.** Backend-first FastAPI service for the Tomato round-2 problem.
 
 The API is exposed at `/docs` (Swagger UI), `/openapi.json`, and `/health`. The root page is an optional live tracking console that accepts a real customer JWT and order ID. **Run live demo** creates a new paid test order and drives a simulated rider via the real API. The dashboard subscribes to its SSE feed. Try asking about the order during the 40-second trip.
@@ -31,7 +36,7 @@ A real HTTP run against Uvicorn on the development computer created 300 orders w
 | Double assignment violations | 0 |
 | Capacity violations | 0 |
 
-See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. All thirteen integration tests passed locally. The Docker build runs pytest in a separate stage before packaging the runtime. Coverage includes recovering a queued order after restart with the same database and handling twelve simultaneous retries of one payment event. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
+See `simulation-result.json`. A separate real SSE check received three snapshots, with ETA changing from **358 s to 49 s** after a location ping and finally status DELIVERED. These are local observations, not a hosted performance guarantee. The previous revision passed 13 tests locally. This release adds tests for route optimality, metrics privacy and misleading Hindi support prompts. The Docker build runs pytest in a separate stage before packaging the runtime. Coverage includes recovering a queued order after restart with the same database and handling twelve simultaneous retries of one payment event. Emulator orders are delivered quickly to exercise the entire lifecycle, not to represent real delivery durations.
 
 ## Quick start
 
@@ -189,7 +194,7 @@ Run simulations on an isolated fresh database; prior online riders can legitimat
 
 ## Deployment and submission
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Publish a new public GitHub repository after contest unlock. Keep secrets out of Git; configure production JWT/payments/eval flag through hosting environment. Use a persistent web-service host, not an ephemeral request-only function. Verify /health, /docs, evaluation flow and live stream from an unauthenticated browser before submitting URL. Keep the service running until the contest's required date.
+See [DEPLOYMENT.md](DEPLOYMENT.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Keep credentials in server environment variables. Use the Docker verification stage before deploying changes.
 
 ## AI usage log
 
@@ -201,3 +206,6 @@ See [AI_USAGE.md](AI_USAGE.md). Review and understand the code before making any
 The live service uses a single SQLite WAL writer and RTree. With SUPABASE_BACKUP_DSN set, a background thread checks for changes every 15 seconds, compresses a consistent SQLite backup, encrypts it with Fernet and saves it in private PostgreSQL storage. Check /health for recovery, restored and checkpoint_at. A new instance validates and restores the snapshot before starting dispatch. A generation counter prevents stale instances overwriting a newer snapshot. Tests include wrong-key rejection and recovery of orders and the spatial index.
 
 This design supports one ephemeral instance. A crash or overlapping rollout can lose recent writes. Snapshot costs grow with database size. For production use transactional PostgreSQL and PostGIS, separate key management and point-in-time backups. Keep JWT_SECRET stable across deploys because it derives the encryption key. See DEPLOYMENT.md.
+## Observability
+
+GET /api/operations provides aggregate recent activity and GET /metrics exposes Prometheus gauges. P95 uses the nearest rank among the last 100 assignments. The latest 100 offers determine surge and batch counts. The samples can overlap. HTTP responses carry X-Request-ID for matching a request to structured logs. The timing measures time to response headers, excluding streaming duration.

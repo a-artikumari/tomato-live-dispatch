@@ -47,5 +47,20 @@ def answer_support(store,cfg,a,payload):
     if expired and reason=="AWAITING_RIDER": answer+=f" Expired rider offers: {expired}."
     if facts["eta_minutes"] is not None and facts["status"]!="DELIVERED": answer+=f" Estimated arrival: about {facts['eta_minutes']} minutes."
     elif facts["status"] not in ("DELIVERED","CANCELLED"): answer+=" A reliable ETA is not available yet."
+    import re
+    if re.search(r'[ऀ-ॿ]|\b(kaha|kahan|kyu|kyun|kab|mera|der)\b',payload.question.lower()):
+        explanation={
+            'NONE':'ऑर्डर की प्रक्रिया समाप्त हो गई है।',
+            'PAYMENT_PENDING':'भुगतान की पुष्टि बाकी है।',
+            'RESTAURANT_ACCEPTANCE_PENDING':'रेस्तराँ ने अभी ऑर्डर स्वीकार नहीं किया है।',
+            'FOOD_PREPARATION':'रेस्तराँ ने अभी खाना तैयार होने की पुष्टि नहीं की है।',
+            'AWAITING_RIDER':'खाना तैयार है। राइडर की तलाश जारी है।',
+            'RIDER_OFFLINE':'राइडर की नई लोकेशन उपलब्ध नहीं है।',
+            'AWAITING_PICKUP':'राइडर मिल गया है। पिकअप बाकी है।',
+            'IN_TRANSIT':'राइडर खाना लेकर रास्ते में है।',
+            'DELIVERY_TAKING_LONGER':'पिकअप को 45 मिनट से अधिक हो गए हैं।'}[reason]
+        answer=f"आपके ऑर्डर की स्थिति {facts['status']} है। {explanation}"
+        if facts['status'] not in ('DELIVERED','CANCELLED'):
+            minutes=facts['eta_minutes']
+            answer+=f' अनुमानित समय लगभग {minutes} मिनट है।' if minutes is not None else ' अभी सही समय उपलब्ध नहीं है।'
     return {"answer":answer,"order_id":oid,"status":facts["status"],"delay_reason":reason,"eta_seconds":facts["eta_seconds"],"tool_calls":calls,"mode":mode,"grounded":True}
-

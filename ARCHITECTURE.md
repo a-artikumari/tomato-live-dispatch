@@ -13,6 +13,8 @@ flowchart LR
   GEO --- DB
   W[Background dispatch worker] -->|poll durable jobs| DB
   W -->|nearest fresh rider| GEO
+  DB -->|encrypted snapshot on change| PG[(Supabase PostgreSQL)]
+  PG -->|restore on fresh boot| DB
   W -->|reserve capacity + expiring offer| DB
   DB -->|authorized snapshot| SSE[SSE gateway]
   SSE --> C
@@ -52,7 +54,7 @@ Capacity includes reservations deliberately — without this, a single rider cou
 
 ## Realtime and batching
 
-Each SSE client receives initial state and changed snapshots, polling every 500ms and a 10-second heartbeat. A read transaction gives a consistent view. Each assigned order gets current rider position plus route ETA. Capacity >1 permits two simultaneous orders for one rider; a greedy shared-route estimate chooses the nearest available stop, only permitting a drop-off after its pickup. It is not an optimized route planner. No other customer's order ID is included in a customer's ETA.
+Each SSE client receives initial state and changed snapshots, polling every 500ms and a 10-second heartbeat. A read transaction gives a consistent view. Each assigned order gets current rider position plus route ETA. For two active orders, the route planner evaluates all legal pickup and delivery sequences (six at most). It minimizes total predicted duration, then summed customer wait. Larger batches use nearest eligible stops to bound computation. No other customer's order ID is included in a customer's ETA.
 
 ## Location ingestion scale
 
@@ -84,3 +86,6 @@ Requests are short: no model or external network calls while holding a write loc
 ## Surge and routes
 
 The worker compares unreserved local jobs with nearby idle supply. Under pressure it permits a wider separation between compatible orders, subject to unchanged rider capacity and pickup radius. Dispatch decisions are recorded in order_events. Only the owning rider or an administrator may retrieve the combined route. The live demo uses synthetic actors and real HTTP handlers in-process. Its driver is ephemeral. See README for exact budgets.
+## Recovery boundary
+
+SQLite handles the live queue and transactions. A background thread checks for changes every 15 seconds. PostgreSQL stores an authenticated encrypted snapshot. A revision check prevents older instances overwriting new snapshots. In-flight changes can be lost on abrupt restarts or overlapping deploys. The checkpoint is for recovery on one instance. See DEPLOYMENT.md for provisioning.

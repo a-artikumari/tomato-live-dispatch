@@ -3,7 +3,7 @@ import asyncio,hashlib,hmac,json,logging,random,sqlite3,threading,time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI,Depends,Header,Request
-from fastapi.responses import JSONResponse,StreamingResponse,HTMLResponse
+from fastapi.responses import JSONResponse,StreamingResponse,HTMLResponse,PlainTextResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBearer,HTTPAuthorizationCredentials
 from starlette.exceptions import HTTPException
@@ -89,6 +89,21 @@ def create_app(settings=None):
                 limits[bucket]=(available-1,now)
         return await call_next(request)
 
+    @app.middleware('http')
+    async def request_trace(request,call_next):
+        rid=uid()
+        started=time.monotonic()
+        response=await call_next(request)
+        response.headers['X-Request-ID']=rid
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['Referrer-Policy']='no-referrer'
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control']='no-store'
+        route=getattr(request.scope.get('route'),'path','unmatched')
+        logging.getLogger('uvicorn.error').info(canonical(dict(request_id=rid,route=route,
+            method=request.method,status=response.status_code,headers_ms=round((time.monotonic()-started)*1000,2))))
+        return response
+
     def actor(credentials:HTTPAuthorizationCredentials=Depends(bearer)):
         if not credentials: fail(401,"AUTH_REQUIRED","Bearer token required")
         claims=verify_token(credentials.credentials,cfg)
@@ -103,6 +118,30 @@ def create_app(settings=None):
         with store.read() as db: db.execute("SELECT 1").fetchone()
         return {"status":"ok","service":"tomato-live","dispatch":"durable-queue","eval_enabled":cfg.eval_enabled,
                 "recovery":recovery.state,"restored":recovery.restored,"checkpoint_at":recovery.saved}
+
+    def public_stats():
+        # Bounded aggregate only. Never publish coordinates, actor or order IDs.
+        now=time.time()
+        with store.read() as db:
+            db.execute('BEGIN')
+            online=db.execute('SELECT count(*) FROM locations WHERE seen>?',(now-cfg.offline_after,)).fetchone()[0]
+            waiting=db.execute('SELECT count(*) FROM dispatch_jobs').fetchone()[0]
+            samples=sorted(max(0,r[0]) for r in db.execute('''SELECT assigned_at-ready_at FROM orders
+                WHERE assigned_at IS NOT NULL AND ready_at IS NOT NULL ORDER BY assigned_at DESC LIMIT 100'''))
+            policy=[r[0] for r in db.execute("SELECT detail FROM order_events WHERE type='dispatch_policy' ORDER BY seq DESC LIMIT 100")]
+        return dict(online_riders=online,queued_orders=waiting,assignments_sampled=len(samples),
+            p95_seconds=round(samples[(95*len(samples)-1)//100],3) if samples else None,
+            batch_offers=sum(x.endswith(':batch') for x in policy),
+            surge_offers=sum(x.startswith('surge:') for x in policy),offers_sampled=len(policy))
+
+    @app.get('/api/operations')
+    def operations():
+        return public_stats()
+
+    @app.get('/metrics',response_class=PlainTextResponse)
+    def prometheus():
+        return ''.join(f'# TYPE tomato_{k} gauge\ntomato_{k} {v}\n'
+                       for k,v in public_stats().items() if v is not None)
 
     @app.post("/api/auth/login")
     def login(body:Login):
@@ -373,4 +412,3 @@ def create_app(settings=None):
             return {"orders":[{"id":o["id"],"status":o["status"],"delay_reason":classify_delay(projection(db,o,cfg))} for o in orders]}
     return app
 app=create_app()
-

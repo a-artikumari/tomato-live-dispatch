@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE TABLE IF NOT EXISTS order_events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL REFERENCES orders(id),type TEXT NOT NULL,at REAL NOT NULL,detail TEXT
 );
+CREATE INDEX IF NOT EXISTS recent_assignments ON orders(assigned_at DESC) WHERE assigned_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS recent_policy ON order_events(type,seq DESC);
+CREATE INDEX IF NOT EXISTS online_since ON locations(seen);
 CREATE INDEX IF NOT EXISTS event_by_order ON order_events(order_id,seq);
 """
 
@@ -145,4 +148,3 @@ def nearby(db,lat,lng,radius,now,offline_after):
             if dist<=radius: result.append((dist,row))
     result.sort(key=lambda t:(t[0],t[1]["rider_id"]))
     return result
-
