@@ -1,0 +1,41 @@
+name: Dispatch verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - name: Run the 300-order race on an isolated server
+        run: |
+          set -euo pipefail
+          export ENABLE_EVAL_HOOKS=true
+          export PAYMENT_WEBHOOK_SECRET=$(openssl rand -hex 32)
+          export JWT_SECRET=$(openssl rand -hex 32)
+          export DATABASE_PATH="$RUNNER_TEMP/dispatch.db"
+          python run_local.py > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 12 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8000/health
+          python simulate.py --orders 300 --riders 100 --deadline 120 --report result.json
+      - name: Publish measurements
+        if: always()
+        run: |
+          if test -f result.json; then
+            echo '### Isolated HTTP benchmark on GitHub Actions' >> "$GITHUB_STEP_SUMMARY"
+            echo '    ' >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' result.json >> "$GITHUB_STEP_SUMMARY"
+          fi
