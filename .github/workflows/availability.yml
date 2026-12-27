@@ -1,0 +1,47 @@
+name: Tomato Live availability
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/availability.yml']
+  schedule:
+    - cron: '17 1,5,9,13,17,21 * 1,12 *'
+permissions: {}
+jobs:
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify public site, tracking API and storage recovery
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timezone
+          import json, time, urllib.request, os
+          if os.environ['GITHUB_EVENT_NAME']=='schedule' and datetime.now(timezone.utc)>=datetime(2027,1,31,18,30,tzinfo=timezone.utc):
+              print('Monitoring period ended on 31 January 2027 IST.')
+              raise SystemExit(0)
+          base='https://tomato-live-dispatch-2n2q.onrender.com'
+          def fetch(path):
+              with urllib.request.urlopen(base+path, timeout=65) as response:
+                  return response.read(2000000).decode()
+          started=time.monotonic()
+          for attempt in range(3):
+              try:
+                  health=json.loads(fetch('/health'))
+                  assert health.get('status')=='ok', 'API unhealthy'
+                  assert health.get('eval_enabled') is True, 'Evaluation hooks unavailable'
+                  assert health.get('recovery')=='connected', 'Check Supabase recovery'
+                  assert 'Run live demo' in fetch('/'), 'Homepage unavailable'
+                  assert 'swagger-ui' in fetch('/docs').lower(), 'Swagger unavailable'
+                  routes=json.loads(fetch('/openapi.json'))['paths']
+                  for route in ['/api/orders','/api/orders/{order_id}/track','/api/eval/actors','/api/payments/webhook','/api/support/ask']:
+                      assert route in routes, route+' missing'
+                  break
+              except Exception as error:
+                  print(type(error).__name__,str(error)[:150])
+                  if attempt==2 or time.monotonic()-started>190:
+                      raise
+                  time.sleep(20)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as report:
+              print('Public homepage, API health, recovery status, Swagger and required route sample passed in %.1f seconds.'%(time.monotonic()-started),file=report)
+          PY
